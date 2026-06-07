@@ -30,19 +30,42 @@ _model_list_cache = {}
 _model_list_lock = threading.Lock()
 _fetch_locks = {}
 _fetch_locks_meta = threading.Lock()
+_last_config_mtime = 0
+
+
+def _check_config_changed():
+    global _last_config_mtime
+    config_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'config.json')
+    try:
+        mtime = os.path.getmtime(config_path)
+        # Initialize on first run so we don't clear an empty cache unnecessarily
+        if _last_config_mtime == 0:
+            _last_config_mtime = mtime
+            return False
+        if mtime > _last_config_mtime:
+            _last_config_mtime = mtime
+            return True
+    except OSError:
+        pass
+    return False
 
 
 def _get_cached(key):
     with _model_list_lock:
+        if _check_config_changed():
+            _model_list_cache.clear()
+            
         entry = _model_list_cache.get(key)
-        if entry and time.time() < entry["expires_at"]:
-            return entry["value"]
+        if entry and time.monotonic() < entry["expires_at"]:
+            value = entry["value"]
+            return list(value) if isinstance(value, list) else value
     return None
 
 
 def _set_cached(key, value):
     with _model_list_lock:
-        _model_list_cache[key] = {"value": value, "expires_at": time.time() + _MODEL_LIST_TTL}
+        cached_value = list(value) if isinstance(value, list) else value
+        _model_list_cache[key] = {"value": cached_value, "expires_at": time.monotonic() + _MODEL_LIST_TTL}
 
 
 def _fetch_lock_for(key):
